@@ -434,8 +434,8 @@ body.sheet-open{overflow:hidden}
   <h2>Backend and data changes</h2>
   <ol>
     <li><b>New news source.</b> Ingest the Research Tree feed as a new news type <code>broker_note</code>, a top-level sibling of UK Regulatory News and Reuters in the news-type filter tree. Default on for existing users' filter settings, or new notes won't appear for anyone who has customised filters.</li>
-    <li><b>Parse the headline.</b> Research Tree headlines follow <code>Broker - Company (TICKER LN) - Title - RATING</code>. Store <code>broker</code>, <code>ticker</code>, <code>title</code> and <code>rating</code> (nullable) as separate fields. Map the ticker to our security ID. Commissioned/sponsored notes usually carry no rating; store a <code>sponsored</code> flag if the feed provides one. Fall back to the raw headline if parsing fails.</li>
-    <li><b>Display headline</b> is <code>{broker}: {title}</code> in lists. The rating is not part of the headline string.</li>
+    <li><b>Parse the headline.</b> Research Tree headlines follow <code>Broker - Company (TICKER LN) - Title - RATING</code>. Store <code>broker</code>, <code>ticker</code> and <code>title</code> as separate fields; strip the <code>RATING</code> part and never display it (we aren't regulated to say buy/sell). Map the ticker to our security ID. Commissioned/sponsored notes usually carry no rating; store a <code>sponsored</code> flag if the feed provides one. Fall back to the raw headline if parsing fails.</li>
+    <li><b>Display headline</b> in lists is <code>Broker note: {broker} - {title}</code> where the list has no Type column (Today, Folio news, all mobile), and <code>{broker} - {title}</code> where it does (News page, Stock news on desktop), so it isn't repeated. In the drawer title it's <code>{broker}: {title}</code>, as the disclaimer below already says "Broker note". No rating anywhere.</li>
     <li><b>PDF.</b> Store or proxy the PDF so it's served from our domain (avoids cross-origin issues, lets us track opens). Capture page count and file size at ingest. <b>Render it with PDF.js</b> (Mozilla, open source) into the drawer's article column, not a native <code>&lt;iframe&gt;</code>/<code>&lt;embed&gt;</code>: the native viewer scrolls inside itself, so the disclaimer above it can never scroll away and the page width can't be capped. With PDF.js the whole column scrolls like an RNS (disclaimer scrolls off, slim page/zoom toolbar sticks), pages fit the column up to 880px, pages can lazy-load, and it works on mobile browsers where iframe PDFs are unreliable. Add the text layer so text stays selectable and searchable.</li>
     <li><b>Opens in the existing news drawer.</b> A broker note is a news item like any other: it gets a news ID and the same deep link (<code>/share-prices/{stock}/news/{id}</code>), and opens in the bottom sheet from every news table, with previous/next working across the mixed list. The PDF takes the place of the RNS iframe; the mini-report sidebar is unchanged. The header needs the extra fields (broker, rating, sponsored flag, page count, PDF URL). The drawer header is HTML, so title, broker and date are indexable if notes go public.</li>
     <li><b>Future:</b> if Research Tree allows extraction, add <code>summary</code>, <code>target_price</code> and <code>key_points</code> fields. These replace the PDF as the primary content on mobile.</li>
@@ -674,15 +674,11 @@ function chgHtml(c){
 }
 function mcHtml(m){ return m==null ? '' : m.toLocaleString('en-GB',{minimumFractionDigits:1,maximumFractionDigits:1}); }
 function noteHeadline(id){ var n=NOTES[id]; return n.broker+': '+n.title; }
-function ratingHtml(id){
-  var n=NOTES[id];
-  if (!n.rating) return '';
-  return ' <span class="rt">\u00b7 '+esc(n.rating)+'</span>';
-}
-function annHtml(r){
-  if (r.type==='broker'){
-    return '<a href="#" data-i="'+r._i+'">'+esc(noteHeadline(r.note))+'</a>'+ratingHtml(r.note);
-  }
+function listHeadline(id){ var n=NOTES[id]; return 'Broker note: '+n.broker+' - '+n.title; }
+function annHtml(r, hasType){
+  /* "Broker note:" prefix only where the list has no Type column (Today, Folio news, all mobile).
+     Where Type shows "Broker note" (News page, Stock news on desktop) the prefix would repeat it. No rating shown. */
+  if (r.type==='broker') return '<a href="#" data-i="'+r._i+'">'+esc(hasType ? NOTES[r.note].broker+' - '+NOTES[r.note].title : listHeadline(r.note))+'</a>';
   return '<a href="#" data-i="'+r._i+'">'+esc(r.h)+'</a>';
 }
 function visible(rows){ return rows.filter(function(r){ return STATE.filters[r.type]; }); }
@@ -701,7 +697,7 @@ function table(rows, cols, opts){
       if (c==='tm') return '<td class="tm">'+esc(fmtWhen(r.t))+'</td>';
       if (c==='co') return '<td class="co"><a href="#"'+(co==='Serabi Gold'?' data-go="stock"':'')+' title="Opens the company\u2019s news tab">'+esc(co)+'</a></td>';
       if (c==='ty') return '<td class="ty">'+esc(TYPES[r.type])+'</td>';
-      if (c==='an') return '<td class="an">'+annHtml(r)+'</td>';
+      if (c==='an') return '<td class="an">'+annHtml(r, cols.indexOf('ty')>-1)+'</td>';
       if (c==='chg') return '<td class="num">'+chgHtml(r.chg)+'</td>';
       if (c==='sr') return '<td class="cen">'+srHtml(r.sr)+'</td>';
       if (c==='mc') return '<td class="num">'+mcHtml(r.mc)+'</td>';
@@ -896,7 +892,6 @@ function sheetHtml(){
     head = '<div class="dr-info"><h1 class="dr-title" id="dr-t">'+esc(noteHeadline(r.note))+'</h1><div class="dr-meta">'+
       (n.sponsored ? '<span class="tag">Commissioned by the company</span>' : '')+
       '<span>'+esc(whenLabel(r.t))+'</span>'+
-      (n.rating ? '<span class="rtv">'+esc(n.broker)+'’s rating: <b>'+esc(n.rating)+'</b></span>' : '')+
       '<a href="#"><span class="msym" aria-hidden="true">share</span>Share</a>'+
       '<a href="'+(n.pdf||'#')+'"'+(n.pdf?' target="_blank" rel="noopener" data-ext':'')+'><span class="msym" aria-hidden="true">open_in_new</span>Open PDF</a></div></div>';
     article = '<div class="dr-article is-pdf">'+
